@@ -1,5 +1,6 @@
 import { FMScene } from './LilTanks.js';
 import { MainMenu } from './LilTanks.js';
+import { LevelEditor } from './editor.js';
 
 const config = {
   type: Phaser.AUTO,
@@ -28,7 +29,7 @@ const config = {
     roundPixels: true
   },
   
-  scene: [MainMenu, FMScene]
+  scene: [LevelEditor, MainMenu, FMScene]
 };
 
 new Phaser.Game(config);

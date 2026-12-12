@@ -1,3 +1,69 @@
+// Настройки врагов (внешность задаётся в createTextures). Их же читает редактор
+export const ENEMY_STATS = {
+    skeleton: {
+        hp: 1,
+        speed: 200,
+        detectRange: 400,
+        keepDistance: 0,
+        fireRate: 2000,
+        damage: 1,
+        scale: 0.8,
+        boxSize: 32
+    },
+    splitter: {
+        hp: 3,
+        speed: 100,
+        detectRange: 800,
+        keepDistance: 200,
+        fireRate: 1500,
+        damage: 1,
+        bulletSpeed: 350,
+        bulletSize: 40,
+        slowTime: 3000,
+        slowSpeed: 100,
+        scale: 1,
+        boxSize: 40
+    },
+    shooter: {
+        hp: 3,
+        speed: 150,
+        detectRange: 800,
+        keepDistance: 250,
+        fireRate: 1000,
+        damage: 2,
+        bulletSpeed: 250,
+        bulletSize: 30,
+        scale: 1,
+        boxSize: 40
+    },
+    tanker: {
+        hp: 12,
+        speed: 80,
+        detectRange: 800,
+        keepDistance: 0,
+        fireRate: 1100,
+        damage: 2,
+        bulletSpeed: 300,
+        bulletSize: 40,
+        scale: 1.3,
+        keepReload: true, // урон не сбивает перезарядку и выстрел
+        wallSize: 44, // hitbox1: стены
+        hitSize: 84   // hitbox2: снаряды игрока
+    },
+    turret: {
+        hp: 10,
+        speed: 0,
+        detectRange: 800,
+        keepDistance: 0,
+        fireRate: 800,
+        damage: 1,
+        bulletSpeed: 400,
+        bulletSize: 25,
+        scale: 1,
+        boxSize: 40
+    }
+};
+
 export class MainMenu extends Phaser.Scene {
     constructor() {
         super({ key: 'MainMenu' });
@@ -108,7 +174,14 @@ export class FMScene extends Phaser.Scene {
         super({ key: 'FMScene' });
     }
 
+    init(data) {
+        // Номер уровня передаётся через scene.restart({ level })
+        this.level = data.level || 1;
+    }
+
     preload() {
+        this.load.json("levels", "levels.json");
+
         this.load.image("arrow1", "Sprites/arrow.png");
         this.load.image("bowArrow", "Sprites/bowArrow.png");
 
@@ -126,16 +199,18 @@ export class FMScene extends Phaser.Scene {
         this.load.audio("swordHit", "SFX/swordHit.mp3");
         this.load.audio("hit", "SFX/hit.mp3");
 
-        // this.load.audio("song1", "Music/song1.mp3");
+        this.load.audio("song1", "Music/Lil tanks.mp3");
     }
 
     create() {
+        
         this.canMove = true;
         this.nameIndex = 0;
         this.pCanTakeDmg = true;
         this.aiming = false;
-
-        this.playingLvl = 1;
+        this.levelDone = false;
+        this.physics.resume(); // после прохождения уровня физика стояла на паузе
+        this.uiCam = null;     // камера от прошлого запуска уже не существует
 
         this.punchsfx = this.sound.add("punch1", { loop: false, volume: 0.3 });
         this.shootsfx = this.sound.add("shoot", { loop: false, volume: 0.3 });
@@ -143,8 +218,8 @@ export class FMScene extends Phaser.Scene {
         this.swordsfx = this.sound.add("swordHit", { loop: false, volume: 0.1 });
         this.hitsfx = this.sound.add("hit", { loop: false, volume: 0.5 });
 
-        //this.song1 = this.sound.add("song1",{loop: true, volume: 0.4});
-        //this.song1.play();
+        this.song1 = this.sound.add("song1",{loop: true, volume: 0.2});
+       // this.song1.play();
 
         this.cameraZoom = 0.6;
         this.chosenItem = "bow";
@@ -159,6 +234,9 @@ export class FMScene extends Phaser.Scene {
         // true = показать хитбоксы (зелёный = основной, красный = hitbox2 у танкера)
         this.debugHitboxes = false;
 
+        // true = подписать на каждой клетке её координаты x,y
+        this.debugMap = true;
+
         // Сколько мс враг помнит точную позицию игрока после потери из виду
         this.enemyMemory = 7000;
 
@@ -166,70 +244,7 @@ export class FMScene extends Phaser.Scene {
         this._ray = new Phaser.Geom.Line();
         this._rect = new Phaser.Geom.Rectangle();
 
-        // Настройки врагов (внешность задаётся в createEnemy)
-        this.enemyStats = {
-            skeleton: {
-                hp: 1,
-                speed: 200,
-                detectRange: 400,
-                keepDistance: 0,
-                fireRate: 2000,
-                damage: 1,
-                scale: 0.8,
-                boxSize: 32
-            },
-            splitter: {
-                hp: 3,
-                speed: 100,
-                detectRange: 800,
-                keepDistance: 200,
-                fireRate: 1500,
-                damage: 1,
-                bulletSpeed: 350,
-                bulletSize: 40,
-                slowTime: 3000,
-                slowSpeed: 100,
-                scale: 1,
-                boxSize: 40
-            },
-            shooter: {
-                hp: 3,
-                speed: 150,
-                detectRange: 800,
-                keepDistance: 250,
-                fireRate: 1000,
-                damage: 2,
-                bulletSpeed: 250,
-                bulletSize: 30,
-                scale: 1,
-                boxSize: 40
-            },
-            tanker: {
-                hp: 12,
-                speed: 80,
-                detectRange: 800,
-                keepDistance: 0,
-                fireRate: 1100,
-                damage: 2,
-                bulletSpeed: 300,
-                bulletSize: 40,
-                scale: 1.3,
-                wallSize: 44, // hitbox1: стены
-                hitSize: 84   // hitbox2: снаряды игрока
-            },
-            turret: {
-                hp: 10,
-                speed: 0,
-                detectRange: 800,
-                keepDistance: 0,
-                fireRate: 800,
-                damage: 1,
-                bulletSpeed: 400,
-                bulletSize: 25,
-                scale: 1,
-                boxSize: 40
-            }
-        };
+        this.enemyStats = ENEMY_STATS;
 
         this.cameras.main.setBackgroundColor('#20252b');
 
@@ -249,7 +264,7 @@ export class FMScene extends Phaser.Scene {
         this.player.setDepth(2);
         this.player.name = "p";
         this.player.setScale(0.8);
-        this.player.hp = 30;
+        this.player.hp = 999;
 
         this.player.dot = this.add.circle(
             this.player.x,
@@ -372,6 +387,8 @@ export class FMScene extends Phaser.Scene {
 
                 this.particleAdd(250, bullet);
                 bullet.destroy();
+
+                if (wall.lever) this.pullLever(wall.lever);
             }
         );
 
@@ -418,23 +435,25 @@ export class FMScene extends Phaser.Scene {
             shakePower = 0.04;
             dmg = sword.dmg;
 
-            if (enemy.shootTimer) {
-                enemy.shootTimer.remove();
-            }
-            this.tweens.killTweensOf(enemy);
-            enemy.setScale(this.enemyStats[enemy.typeOf]["scale"]);
-
-            enemy.shootCooldown = true;
-
-            enemy.shootTimer = this.time.delayedCall(
-                enemy.fireRate,
-                () => {
-                    if (enemy.active) {
-                        enemy.shootCooldown = false;
-                        enemy.shootTimer = null;
-                    }
+            if (!enemy.keepReload) {
+                if (enemy.shootTimer) {
+                    enemy.shootTimer.remove();
                 }
-            );
+                this.tweens.killTweensOf(enemy);
+                enemy.setScale(this.enemyStats[enemy.typeOf]["scale"]);
+
+                enemy.shootCooldown = true;
+
+                enemy.shootTimer = this.time.delayedCall(
+                    enemy.fireRate,
+                    () => {
+                        if (enemy.active) {
+                            enemy.shootCooldown = false;
+                            enemy.shootTimer = null;
+                        }
+                    }
+                );
+            }
 
             if (!enemy.knockback) {
                 enemy.knockback = true;
@@ -478,11 +497,18 @@ export class FMScene extends Phaser.Scene {
                 }
 
                 this.playSfx(this.deathsfx);
+                this.tweens.killTweensOf(enemy); // у танкера замах мог ещё идти
                 enemy.destroy();
+
+                const group = enemy.scriptGroup;
+                if (group && --group.alive === 0) {
+                    // Откладываем на кадр: мы сейчас внутри шага физики
+                    this.time.delayedCall(0, () => this.runScript(group.script));
+                }
             }
         }
 
-        if (obj1.name == "p") {
+        if (obj1.name == "p" && !this.levelDone) {
             if (this.pCanTakeDmg == true) {
                 this.pCanTakeDmg = false;
 
@@ -823,6 +849,24 @@ export class FMScene extends Phaser.Scene {
         );
 
         this.inGameUI.add(this.hpText);
+
+        // Кнопка есть, только если сцена редактора подключена (в релизе её не будет)
+        if (this.scene.get('LevelEditor')) {
+            const edit = this.add.text(12, 12, "EDITOR", {
+                fontSize: "20px",
+                color: "#ffffff",
+                backgroundColor: "#2b3139",
+                padding: { x: 10, y: 8 },
+                fontFamily: "mc"
+            }).setInteractive();
+
+            edit.on("pointerdown", () => {
+                this.scene.start('LevelEditor', { level: this.level });
+            });
+
+            this.inGameUI.add(edit);
+            this.mainCam.ignore(edit);
+        }
     }
 
     updateJoystick(pointer, name, knobname) {
@@ -873,84 +917,16 @@ export class FMScene extends Phaser.Scene {
         );
     }
 
-    //--levels
-    levels() {
-        this.lvl1 = [
-            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,3,1,0,0,0,0,0,2,0,1,1,0,0,0,0,0,1],
-            [1,0,0,1,1,1,0,0,0,0,1,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,0,1],
-            [1,3,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,2,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1],
-            [1,4,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6,1],
-            [1,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
-            [1,0,0,0,0,0,0,3,1,3,0,0,0,0,0,0,0,0,4,1],
-            [1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,3,0,0,0,0,0,0,0,0,0,4,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,4,0,0,0,0,4,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,3,3,1,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,6,0,3,3,0,1,0,0,0,3,0,0,0,0,1],
-            [1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,1],
-            [1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,5,0,3,1],
-            [1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,6,0,4,0,4,0,0,0,0,0,0,0,0,0,0,0,0,6,1],
-            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
-        ];
-
-        this.lvl2 = [
-            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,3,1,0,0,0,0,0,0,0,1,1,0,0,0,0,0,1],
-            [1,0,0,1,1,1,0,0,0,0,1,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,0,1],
-            [1,5,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,1,0,4,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,1],
-            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1],
-            [1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
-            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
-        ]
-        
-        
-    }
-
+    // Уровни лежат в levels.json: { "levels": [ { player, map, enemies, triggers, levers } ] }
+    //   player: {x, y}; map: только 0 (пусто) и 1 (стена)
+    //   enemies: {type, x, y, script?}; triggers и levers: {x, y, func}
+    //   x и y: число или массив клеток (с нуля)
+    //   func и script:
+    //     clear: {x, y}                убрать стену, рычаг или триггер
+    //     make:  {type, x, y, func}    type: "wall", "trigger", "lever", "exit"
+    //     spawn: {type, x, y, script}
+    //     Lvlpass: true                уровень пройден
+    //   script выполняется, когда убиты все враги из своей записи
     setupLevel() {
         this.tileSize = 50;
         this.startX = 0;
@@ -958,18 +934,75 @@ export class FMScene extends Phaser.Scene {
 
         this.walls = this.physics.add.staticGroup();
 
-        this.levels();
-        this.map = this.lvl1;
+        // Копия: во время игры карта меняется, а оригинал должен остаться целым
+        const { levels } = JSON.parse(JSON.stringify(this.cache.json.get("levels")));
+        this.levelCount = levels.length;
+        if (this.level > this.levelCount) this.level = 1;
+
+        const level = levels[this.level - 1];
+        this.map = level.map;
+
+        // Игрок
+        const px = this.startX + (level.player.x + 0.5) * this.tileSize;
+        const py = this.startY + (level.player.y + 0.5) * this.tileSize;
+        this.player.setPosition(px, py);
+        this.player.body.reset(px, py);
+        this.cameras.main.centerOn(px, py);
+
+        this.wallImages = [];
+        this.leverCells = new Map();   // "x,y" -> группа рычагов
+        this.triggerCells = new Map(); // "x,y" -> хитбокс триггера
+
+        this.createLevers(level.levers); // до buildWalls: отмечает клетки в карте
+        this.buildWalls();
+        this.createTriggers(level.triggers);
+        this.spawnEnemies(level.enemies);
+        if (this.debugMap) this.createMapDebug();
+
+        // Player and enemy collisions
+        this.physics.add.collider(this.player, this.walls);
+        this.physics.add.collider(this.walls, this.wallBoxes);
+    }
+
+    // Пересобирает все стены по this.map. Группа this.walls остаётся той же,
+    // поэтому коллайдеры, созданные раньше, продолжают работать.
+    buildWalls() {
+        this.walls.clear(true, true);
+        this.wallImages.forEach(img => img.destroy());
+        this.wallImages = [];
 
         for (let y = 0; y < this.map.length; y++) {
             for (let x = 0; x < this.map[y].length; x++) {
                 if (this.map[y][x] === 1) {
                     const worldX = this.startX + (x + 0.5) * this.tileSize;
                     const worldY = this.startY + (y + 0.5) * this.tileSize;
-                    this.add.image(worldX, worldY, "wall").setDepth(1);
+                    const img = this.add.image(worldX, worldY, "wall").setDepth(1);
+                    if (this.uiCam) this.uiCam.ignore(img);
+                    this.wallImages.push(img);
                 }
             }
         }
+
+        // Рычаги: отдельный блок на каждую клетку, входят в this.walls
+        this.leverCells.forEach((lever, key) => {
+            const [x, y] = key.split(",").map(Number);
+            if (this.map[y][x] !== 7) return; // клетку убрали или заменили стеной
+
+            const worldX = this.startX + (x + 0.5) * this.tileSize;
+            const worldY = this.startY + (y + 0.5) * this.tileSize;
+
+            const img = this.add.image(worldX, worldY, lever.used ? "lever_on" : "lever").setDepth(1);
+            this.wallImages.push(img);
+
+            const collider = this.add.rectangle(
+                worldX, worldY, this.tileSize, this.tileSize, 0x000000, 0
+            );
+            collider.lever = lever;
+            this.physics.add.existing(collider, true);
+            this.walls.add(collider);
+
+            if (this.uiCam) this.uiCam.ignore([img, collider]);
+        });
 
         const height = this.map.length;
         const width = this.map[0].length;
@@ -982,31 +1015,6 @@ export class FMScene extends Phaser.Scene {
         for (let y = 0; y < height; y++) {
             for (let x = 0; x < width; x++) {
                 if (used[y][x]) continue;
-
-                const enemyX = this.startX + (x + 0.5) * this.tileSize;
-                const enemyY = this.startY + (y + 0.5) * this.tileSize;
-
-                if (this.map[y][x] === 2) {
-                    this.createEnemy("splitter", enemyX, enemyY);
-                    used[y][x] = true;
-                    continue;
-                } else if (this.map[y][x] === 6) {
-                    this.createEnemy("turret", enemyX, enemyY);
-                    used[y][x] = true;
-                    continue;
-                } else if (this.map[y][x] === 5) {
-                    this.createEnemy("tanker", enemyX, enemyY);
-                    used[y][x] = true;
-                    continue;
-                } else if (this.map[y][x] === 3) {
-                    this.createEnemy("skeleton", enemyX, enemyY);
-                    used[y][x] = true;
-                    continue;
-                } else if (this.map[y][x] === 4) {
-                    this.createEnemy("shooter", enemyX, enemyY);
-                    used[y][x] = true;
-                    continue;
-                }
 
                 if (this.map[y][x] !== 1) continue;
 
@@ -1069,13 +1077,223 @@ export class FMScene extends Phaser.Scene {
 
                     this.physics.add.existing(collider, true);
                     this.walls.add(collider);
+                    if (this.uiCam) this.uiCam.ignore(collider);
                 }
             }
         }
+    }
 
-        // Player and enemy collisions
-        this.physics.add.collider(this.player, this.walls);
-        this.physics.add.collider(this.walls, this.wallBoxes);
+    // Подписи "x,y": те же числа, что пишутся в триггерах (map[y][x])
+    createMapDebug() {
+        for (let y = 0; y < this.map.length; y++) {
+            for (let x = 0; x < this.map[y].length; x++) {
+                const label = this.add.text(
+                    this.startX + (x + 0.5) * this.tileSize,
+                    this.startY + (y + 0.5) * this.tileSize,
+                    x + "," + y,
+                    {
+                        fontSize: "16px",
+                        color: "#ffffff",
+                    }
+                ).setOrigin(0.5).setDepth(4); // поверх стен и врагов
+
+                if (this.uiCam) this.uiCam.ignore(label);
+            }
+        }
+    }
+
+    //--Triggers--
+    // Пары клеток из x/y. Если массив только один, второе число повторяется
+    getCells(data) {
+        const xs = [].concat(data.x);
+        const ys = [].concat(data.y);
+
+        return Array.from(
+            { length: Math.max(xs.length, ys.length) },
+            (_, i) => ({ x: xs[i] ?? xs[0], y: ys[i] ?? ys[0] })
+        );
+    }
+
+    createTriggers(list, color = 0xffff00) {
+        // false = сделать триггеры невидимыми
+        const showTriggers = true;
+
+        for (const data of list) {
+            const brothers = [];
+            let used = false;
+
+            for (const { x, y } of this.getCells(data)) {
+                const box = this.add.rectangle(
+                    this.startX + (x + 0.5) * this.tileSize,
+                    this.startY + (y + 0.5) * this.tileSize,
+                    this.tileSize,
+                    this.tileSize,
+                    color,
+                    showTriggers ? 0.3 : 0
+                );
+
+                if (this.uiCam) this.uiCam.ignore(box);
+
+                this.physics.add.existing(box, true);
+                brothers.push(box);
+                this.triggerCells.set(x + "," + y, box);
+
+                this.physics.add.overlap(this.player, box, () => {
+                    if (used) return;
+                    used = true;
+
+                    // Откладываем на кадр: не меняем тела во время шага физики
+                    this.time.delayedCall(0, () => {
+                        brothers.forEach(b => b.destroy());
+                        this.runScript(data.func);
+                    });
+                });
+            }
+        }
+    }
+
+    //--Levers--
+    createLevers(list) {
+        for (const data of list) {
+            const lever = { func: data.func, used: false };
+
+            for (const { x, y } of this.getCells(data)) {
+                if (this.map[y]?.[x] === undefined) {
+                    console.warn("Рычаг: клетки нет на карте", x, y);
+                    continue;
+                }
+
+                this.map[y][x] = 7;
+                this.leverCells.set(x + "," + y, lever);
+            }
+        }
+    }
+
+    pullLever(lever) {
+        if (lever.used) return;
+        lever.used = true;
+
+        // Откладываем на кадр: не меняем тела во время шага физики
+        this.time.delayedCall(0, () => {
+            this.playSfx(this.swordsfx);
+            this.refreshMap(); // перерисует рычаг (и братьев) во включённом виде
+            this.runScript(lever.func);
+        });
+    }
+
+    // Пересобрать стены и сбросить старые маршруты врагов
+    refreshMap() {
+        this.buildWalls();
+
+        this.enemies.getChildren().forEach(enemy => {
+            enemy.path = null;
+            enemy.nextRepath = 0;
+            enemy.noPathUntil = 0;
+        });
+    }
+
+    //--Scripts (триггеры, рычаги, смерть врагов)--
+    runScript(script = {}) {
+        if (this.levelDone) return;
+
+        let changed = false;
+
+        for (const data of [].concat(script.clear || [])) {
+            for (const { x, y } of this.getCells(data)) {
+                if (this.map[y]?.[x] === undefined) continue;
+
+                this.map[y][x] = 0;
+                this.triggerCells.get(x + "," + y)?.destroy();
+                this.triggerCells.delete(x + "," + y);
+                changed = true;
+            }
+        }
+
+        for (const data of [].concat(script.make || [])) {
+            const type = data.type || "wall";
+
+            if (type === "wall") {
+                for (const { x, y } of this.getCells(data)) {
+                    if (this.map[y]?.[x] !== undefined) this.map[y][x] = 1;
+                }
+                changed = true;
+            } else if (type === "lever") {
+                this.createLevers([data]);
+                changed = true;
+            } else if (type === "trigger") {
+                this.createTriggers([data]);
+            } else if (type === "exit") {
+                this.createTriggers(
+                    [{ x: data.x, y: data.y, func: { Lvlpass: true } }],
+                    0x00ff44
+                );
+            } else {
+                console.warn("make: неизвестный тип блока", type);
+            }
+        }
+
+        if (changed) this.refreshMap();
+
+        if (script.spawn) this.spawnEnemies(script.spawn, true);
+
+        if (script.Lvlpass) this.passLevel();
+    }
+
+    // list: { type, x, y, script } или массив таких объектов
+    spawnEnemies(list, withEffect = false) {
+        for (const data of [].concat(list)) {
+            if (!this.enemyStats[data.type]) {
+                console.warn("spawn: неизвестный тип врага", data.type);
+                continue;
+            }
+
+            // Общий счётчик на всю запись: script сработает после смерти последнего
+            const group = data.script ? { script: data.script, alive: 0 } : null;
+
+            for (const { x, y } of this.getCells(data)) {
+                const cell = this.map[y]?.[x];
+
+                if (cell === undefined || cell === 1 || cell === 7) {
+                    console.warn("spawn: здесь нельзя заспавнить врага", x, y);
+                    continue;
+                }
+
+                const worldX = this.startX + (x + 0.5) * this.tileSize;
+                const worldY = this.startY + (y + 0.5) * this.tileSize;
+
+                const enemy = this.createEnemy(data.type, worldX, worldY);
+
+                if (group) {
+                    enemy.scriptGroup = group;
+                    group.alive++;
+                }
+
+                if (withEffect) this.particleAdd(400, { x: worldX, y: worldY });
+            }
+        }
+    }
+
+    passLevel() {
+        if (this.levelDone || this.player.hp <= 0) return;
+
+        this.levelDone = true;
+        this.physics.pause();
+
+        const last = this.level >= this.levelCount;
+
+        const txt = this.add.text(
+            this.scale.width / 2,
+            this.scale.height / 2,
+            last ? "You win!" : "Level passed",
+            { fontSize: "50px", color: "#00dddd", fontFamily: "mc" }
+        ).setOrigin(0.5);
+
+        this.inGameUI.add(txt);
+        this.mainCam.ignore(txt);
+
+        this.time.delayedCall(2000, () => {
+            this.scene.restart({ level: last ? 1 : this.level + 1 });
+        });
     }
 
     particleAdd(power, name) {
@@ -1158,6 +1376,24 @@ export class FMScene extends Phaser.Scene {
                 g.lineBetween(0, i, 500, i);
             }
         }, 500, 500);
+
+        // Блок рычага: два вида, до и после выстрела
+        const bakeLever = (key, knobX, knobColor) => bake(key, g => {
+            g.fillStyle(0x666666, 1);
+            g.fillRoundedRect(0, 0, 50, 50, 6);
+
+            g.fillStyle(0x222222, 1);
+            g.fillRoundedRect(10, 32, 30, 10, 4);
+
+            g.lineStyle(6, 0xdddddd, 1);
+            g.lineBetween(25, 36, knobX, 14);
+
+            g.fillStyle(knobColor, 1);
+            g.fillCircle(knobX, 14, 7);
+        }, 50, 50);
+
+        bakeLever("lever", 14, 0xff3300);    // выключен: влево, красный
+        bakeLever("lever_on", 36, 0x00ee44); // включён: вправо, зелёный
 
         // Клетка стены (центр 25, 29: линии выступают на 4px сверху и снизу)
         bake("wall", g => {
@@ -1256,6 +1492,7 @@ export class FMScene extends Phaser.Scene {
         );
 
         this.enemiesAI(enemy);
+        return enemy;
     }
 
     // Проблема 1: переиспользуем this._ray и this._rect вместо new в цикле
@@ -1595,7 +1832,7 @@ export class FMScene extends Phaser.Scene {
         const gy = Math.floor((ty - this.startY) / ts);
 
         const inside = (x, y) => x >= 0 && y >= 0 && x < cols && y < rows;
-        const free = (x, y) => inside(x, y) && this.map[y][x] !== 1;
+        const free = (x, y) => inside(x, y) && this.map[y][x] !== 1 && this.map[y][x] !== 7;
         const key = (x, y) => y * cols + x;
 
         if (!inside(sx, sy) || !inside(gx, gy)) return null;
@@ -1737,7 +1974,7 @@ export class FMScene extends Phaser.Scene {
         ).setInteractive();
 
         restartBtn.on("pointerdown", () => {
-            this.scene.restart();
+            this.scene.restart({ level: this.level });
         });
 
         this.inGameUI.add([wastedTxt, restartBtn]);
@@ -1751,7 +1988,7 @@ export class FMScene extends Phaser.Scene {
     }
 
     shoot(name, type) {
-        if (!name.active || name.shootCooldown) return;
+        if (this.levelDone || !name.active || name.shootCooldown) return;
 
         name.shootCooldown = true;
         const scale = this.enemyStats[name.typeOf]["scale"];
@@ -1842,6 +2079,8 @@ export class FMScene extends Phaser.Scene {
 
     //--Movement
     update(time, delta) {
+        if (this.levelDone) return;
+
         // Максимум поисков пути за кадр на всех врагов
         this.pathBudget = 1;
 
