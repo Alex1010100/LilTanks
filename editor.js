@@ -1,4 +1,4 @@
-// Редактор уровней для Lil Tanks. Лежит рядом с game.js.
+// Редактор уровней для Lil Tanks. Лежит рядом с LilTanks.js.
 import { FMScene, ENEMY_STATS } from './LilTanks.js';
 
 const TILE = 50;
@@ -14,20 +14,19 @@ const TOOLS = [
     { id: 'splitter', tex: 'enemy_splitter', scale: ENEMY_STATS.splitter.scale,   name: 'Сплиттер' },
     { id: 'shooter',  tex: 'enemy_shooter',  scale: ENEMY_STATS.shooter.scale,   name: 'Шутер' },
     { id: 'tanker',   tex: 'enemy_tanker',   scale: ENEMY_STATS.tanker.scale, name: 'Танкер' },
-    { id: 'turret',   tex: 'enemy_turret',   scale: ENEMY_STATS.turret.scale,   name: 'Турель' }
+    { id: 'turret',   tex: 'enemy_turret',   scale: ENEMY_STATS.turret.scale,   name: 'Турель' },
+    { id: 'trigger',  color: 0xffff00,                   name: 'Триггер' },
+    { id: 'lever',    tex: 'lever',          scale: 1,   name: 'Рычаг' }
 ];
 
-function isFlatRow(value) {
-    return Array.isArray(value) && value.every(v => v === null || ['number', 'boolean', 'string'].includes(typeof v));
-}
+const BLOCK_TOOLS = { trigger: 'triggers', lever: 'levers' };
+const ACTION_NAMES = { clear: 'Убрать блоки', make: 'Поставить блоки', spawn: 'Заспавнить врагов' };
+const MAKE_TYPES = { wall: 'Стена', trigger: 'Триггер', lever: 'Рычаг', exit: 'Выход' };
 
-// JSON для levels.json: строки карты остаются целыми строками, остальное форматируется компактно
+// JSON для levels.json: короткие куски в одну строку, чтобы было удобно читать
 function toFileText(value, pad = '') {
-    if (value === null || typeof value !== 'object') return JSON.stringify(value);
-    if (isFlatRow(value)) return JSON.stringify(value);
-
     const line = JSON.stringify(value);
-    if (line.length <= 90) return line;
+    if (line.length <= 90 || typeof value !== 'object' || value === null) return line;
 
     const inner = pad + '  ';
     const isArray = Array.isArray(value);
@@ -54,6 +53,10 @@ export class LevelEditor extends Phaser.Scene {
     create() {
         // Те же самые спрайты, что рисует игра
         FMScene.prototype.createTextures.call(this);
+        this.bakeSquare('ed_trigger', TILE, 0xffff00, 0.3);
+        this.bakeSquare('ed_mark', TILE - 6, 0x00e5ff, 0.55);
+        this.bakeCircle('ed_joy', 55, 0x888888, 0.3);
+        this.bakeCircle('ed_knob', 25, 0xffffff, 0.6);
 
         this.cameras.main.setBackgroundColor('#14171b');
         this.world = this.add.container(0, 0); // карта
@@ -69,6 +72,12 @@ export class LevelEditor extends Phaser.Scene {
         this.tool = 'wall';
         this.history = [];
         this.paintId = null;
+        this.tapCell = null;
+        this.fsPointer = null;
+        this.lastCell = '';
+        this.pick = null;   // режим выбора клеток для скрипта
+        this.viewKey = '';
+        this.fpsAt = 0;
         this.joy = { id: null, dx: 0, dy: 0 };
         this.overlay = null;
 
@@ -234,25 +243,34 @@ export class LevelEditor extends Phaser.Scene {
         };
 
         if (this.tool === 'wall') {
-            if (isPlayer || L.map[y][x] === 1) return false;
+            if (isPlayer) return false;
+            const freed = this.removeBlockCell(x, y);
+            if (L.map[y][x] === 1 && !freed) return false;
             L.map[y][x] = 1;
             removeEnemy();
+            if (freed) this.drawBlocks();
         } else if (this.tool === 'erase') {
-            if (L.map[y][x] === 0 && index < 0) return false;
+            const freed = this.removeBlockCell(x, y);
+            if (L.map[y][x] === 0 && index < 0 && !freed) return false;
             L.map[y][x] = 0;
             removeEnemy();
+            if (freed) this.drawBlocks();
         } else if (this.tool === 'player') {
             if (isPlayer) return false;
+            const freed = this.removeBlockCell(x, y, ['levers']);
             const old = { ...L.player };
             L.player = { x, y };
             L.map[y][x] = 0;
             removeEnemy();
+            if (freed) this.drawBlocks();
             this.drawCell(old.x, old.y);
         } else {
             if (isPlayer || (index >= 0 && L.enemies[index].type === this.tool)) return false;
+            const freed = this.removeBlockCell(x, y, ['levers']);
             removeEnemy();
             L.map[y][x] = 0;
             L.enemies.push({ type: this.tool, x, y });
+            if (freed) this.drawBlocks();
         }
 
         this.drawCell(x, y);
@@ -279,19 +297,39 @@ export class LevelEditor extends Phaser.Scene {
         };
         next.map[next.player.y][next.player.x] = 0;
         next.enemies = old.enemies.filter(e => e.x < w - 1 && e.y < h - 1);
-        next.triggers = old.triggers;
-        next.levers = old.levers;
+        for (const kind of ['triggers', 'levers']) {
+            next[kind] = old[kind].flatMap(block => {
+                const cells = this.cellsOf(block).filter(c => c.x < w && c.y < h);
+                return cells.length ? [{ ...block, ...this.packCells(cells) }] : [];
+            });
+        }
 
         this.setLevel(next);
     }
 
     //--Отрисовка--
-    addSprite(x, y, key, scale = 1) {
-        const img = this.add.image((x + 0.5) * TILE, (y + 0.5) * TILE, key).setScale(scale);
-        this.world.add(img);
-        return img;
+    // Картинка-квадрат рисуется на порядок дешевле, чем отдельная фигура
+    bakeSquare(key, size, color, alpha) {
+        if (this.textures.exists(key)) return;
+
+        const g = this.make.graphics({ x: 0, y: 0 }, false);
+        g.fillStyle(color, alpha);
+        g.fillRect(0, 0, size, size);
+        g.generateTexture(key, size, size);
+        g.destroy();
     }
 
+    bakeCircle(key, r, color, alpha) {
+        if (this.textures.exists(key)) return;
+
+        const g = this.make.graphics({ x: 0, y: 0 }, false);
+        g.fillStyle(color, alpha);
+        g.fillCircle(r, r, r);
+        g.generateTexture(key, r * 2, r * 2);
+        g.destroy();
+    }
+
+    // Полная перерисовка: только при открытии уровня, отмене и смене размера
     redraw() {
         this.world.removeAll(true); // true = уничтожить
         this.cells = new Map();
@@ -299,29 +337,49 @@ export class LevelEditor extends Phaser.Scene {
         const h = this.level.map.length;
         const w = this.level.map[0].length;
 
-        const grid = this.add.graphics();
-        grid.lineStyle(2, 0x2c323a, 1);
-        for (let x = 0; x <= w; x++) grid.lineBetween(x * TILE, 0, x * TILE, h * TILE);
-        for (let y = 0; y <= h; y++) grid.lineBetween(0, y * TILE, w * TILE, y * TILE);
-        this.world.add(grid);
+        // Вся сетка: один объект с той же текстурой пола, что и в игре
+        this.world.add(
+            this.add.tileSprite(0, 0, w * TILE, h * TILE, 'floor').setOrigin(0)
+        );
+
+        // Слои: клетки снизу, триггеры, рычаги и выделение сверху
+        this.cellLayer = this.add.container(0, 0);
+        this.blockLayer = this.add.container(0, 0);
+        this.markLayer = this.add.container(0, 0);
+        this.world.add([this.cellLayer, this.blockLayer, this.markLayer]);
 
         for (let y = 0; y < h; y++) {
             for (let x = 0; x < w; x++) this.drawCell(x, y);
         }
 
-        // Триггеры и рычаги из импорта: только показываем, при экспорте они сохраняются
-        for (const data of this.level.triggers) {
-            for (const { x, y } of this.cellsOf(data)) {
-                const box = this.add.rectangle(
-                    (x + 0.5) * TILE, (y + 0.5) * TILE, TILE, TILE, 0xffff00, 0.3
-                );
-                this.world.add(box);
+        this.drawBlocks();
+        this.drawMarks();
+    }
+
+    addImage(layer, x, y, key, scale = 1) {
+        const img = this.add.image((x + 0.5) * TILE, (y + 0.5) * TILE, key).setScale(scale);
+        layer.add(img);
+        this.viewKey = ''; // появился новый объект: пересчитать видимость
+        return img;
+    }
+
+    drawBlocks() {
+        this.blockLayer.removeAll(true);
+
+        for (const [list, key] of [[this.level.triggers, 'ed_trigger'], [this.level.levers, 'lever']]) {
+            for (const data of list) {
+                for (const { x, y } of this.cellsOf(data)) {
+                    this.addImage(this.blockLayer, x, y, key);
+                }
             }
         }
-        for (const data of this.level.levers) {
-            for (const { x, y } of this.cellsOf(data)) {
-                this.addSprite(x, y, 'lever');
-            }
+    }
+
+    drawMarks() {
+        this.markLayer.removeAll(true);
+
+        for (const { x, y } of this.pick?.cells || []) {
+            this.addImage(this.markLayer, x, y, 'ed_mark');
         }
     }
 
@@ -334,15 +392,15 @@ export class LevelEditor extends Phaser.Scene {
         let img = null;
 
         if (L.map[y]?.[x] === 1) {
-            img = this.addSprite(x, y, 'wall');
+            img = this.addImage(this.cellLayer, x, y, 'wall');
         } else if (L.player.x === x && L.player.y === y) {
-            img = this.addSprite(x, y, 'player', 0.8);
+            img = this.addImage(this.cellLayer, x, y, 'player', 0.8);
         } else {
             const enemy = L.enemies.find(e => e.x === x && e.y === y);
             if (enemy) {
                 const tool = TOOLS.find(t => t.id === enemy.type);
                 if (!tool) return;
-                img = this.addSprite(x, y, tool.tex, tool.scale);
+                img = this.addImage(this.cellLayer, x, y, tool.tex, tool.scale);
                 if (enemy.script) img.setTint(0xff88ff); // враг со скриптом
             }
         }
@@ -363,26 +421,12 @@ export class LevelEditor extends Phaser.Scene {
         const W = this.scale.width;
         const H = this.scale.height;
 
-        const panel = (x, y, w, h) => {
-            this.ui.add(this.add.rectangle(x, y, w, h, 0x1d2127).setOrigin(0));
-        };
-
-        const button = (x, y, w, h, label, onTap) => {
-            const rect = this.add.rectangle(x + 2, y + 2, w - 4, h - 4, 0x2b3139).setOrigin(0);
-            this.ui.add(rect);
-            if (label) {
-                const text = this.add.text(x + w / 2, y + h / 2, label, {
-                    fontSize: '14px', color: '#e6e9ee'
-                }).setOrigin(0.5);
-                this.ui.add(text);
-            }
-            const item = { x, y, w, h, onTap, rect };
-            this.buttons.push(item);
-            return item;
+        // Здесь только запоминаем кнопки, рисует их drawUI()
+        const button = (x, y, w, h, label, onTap, tool) => {
+            this.buttons.push({ x, y, w, h, label, onTap, tool });
         };
 
         // Верхняя панель
-        panel(0, 0, W, TOP);
         // [подпись, действие, относительная ширина]
         const actions = [
             ['<', () => this.openLevel(this.index - 1), 0.6],
@@ -394,8 +438,16 @@ export class LevelEditor extends Phaser.Scene {
             ['Меню', () => this.openMenu(), 1.1],
             ['Экспорт', () => this.openExport(), 1.3],
             ['Играть', () => this.play(), 1.2],
-            ['полноэкран', () => this.scale.startFullscreen(), 1.5]
+            ['Экран', 'fullscreen', 1.2]
         ];
+        if (this.pick) {
+            actions.splice(0, actions.length,
+                ['Готово', () => this.endPick(true), 1.6],
+                ['Отмена', () => this.endPick(false), 1.4],
+                ['−', () => this.zoom(-0.1), 0.8],
+                ['+', () => this.zoom(0.1), 0.8]
+            );
+        }
         const total = actions.reduce((sum, a) => sum + a[2], 0);
         const unit = Math.min(70, W / total);
         let bx = 0;
@@ -404,40 +456,89 @@ export class LevelEditor extends Phaser.Scene {
             bx += size * unit;
         }
 
-        // Инструменты внизу
-        panel(0, H - BOTTOM, W, BOTTOM);
+        // Инструменты внизу (в режиме выбора клеток их нет)
         const tw = Math.min(64, W / TOOLS.length);
-        this.toolButtons = TOOLS.map((tool, i) => {
-            const b = button(i * tw, H - BOTTOM, tw, BOTTOM, tool.text || '', () => this.selectTool(tool.id));
-            if (tool.tex) {
-                const icon = this.add.image(i * tw + tw / 2, H - BOTTOM / 2, tool.tex);
-                icon.setScale(Math.min(tw - 8, 40) / Math.max(icon.width, icon.height) * 1.2);
-                this.ui.add(icon);
-            }
-            b.id = tool.id;
-            return b;
-        });
+        if (!this.pick) {
+            TOOLS.forEach((tool, i) => {
+                button(i * tw, H - BOTTOM, tw, BOTTOM, tool.text || '',
+                    () => this.selectTool(tool.id), tool);
+            });
+        }
+
+        // Каждая панель: одна картинка вместо десятков объектов
+        this.topPanel = this.createPanel('ed_top', 0, W, TOP);
+        this.bottomPanel = this.createPanel('ed_bottom', H - BOTTOM, W, BOTTOM);
 
         this.info = this.add.text(8, TOP + 6, '', { fontSize: '14px', color: '#8b949e' });
         this.ui.add(this.info);
+
+        this.fps = this.add.text(W - 8, TOP + 6, '', {
+            fontSize: '14px', color: '#8b949e'
+        }).setOrigin(1, 0);
+        this.ui.add(this.fps);
 
         // Джойстик камеры
         this.joy.cx = 75;
         this.joy.cy = H - BOTTOM - 70;
         this.joy.r = 55;
-        this.ui.add(this.add.circle(this.joy.cx, this.joy.cy, this.joy.r, 0x888888, 0.3));
-        this.joy.knob = this.add.circle(this.joy.cx, this.joy.cy, 25, 0xffffff, 0.6);
+        this.ui.add(this.add.image(this.joy.cx, this.joy.cy, 'ed_joy'));
+        this.joy.knob = this.add.image(this.joy.cx, this.joy.cy, 'ed_knob');
         this.ui.add(this.joy.knob);
 
         this.selectTool(this.tool);
     }
 
+    createPanel(key, y, w, h) {
+        if (this.textures.exists(key)) this.textures.remove(key);
+
+        const texture = this.textures.createCanvas(key, Math.ceil(w), h);
+        this.ui.add(this.add.image(0, y, key).setOrigin(0));
+        return { texture, y };
+    }
+
+    // Перерисовывается только когда что-то поменялось, а не каждый кадр
+    drawUI() {
+        for (const { texture, y } of [this.topPanel, this.bottomPanel]) {
+            const ctx = texture.context;
+
+            ctx.fillStyle = '#1d2127';
+            ctx.fillRect(0, 0, texture.width, texture.height);
+            ctx.font = '14px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            const inside = this.buttons.filter(b => b.y >= y && b.y < y + texture.height);
+
+            for (const b of inside) {
+                const cx = b.x + b.w / 2;
+                const cy = b.y - y + b.h / 2;
+
+                ctx.fillStyle = b.tool?.id === this.tool ? '#007f8c' : '#2b3139';
+                ctx.fillRect(b.x + 2, b.y - y + 2, b.w - 4, b.h - 4);
+
+                if (b.tool?.tex) {
+                    const icon = this.textures.get(b.tool.tex).getSourceImage();
+                    const k = Math.min(b.w - 8, 40) / Math.max(icon.width, icon.height) * 1.2;
+                    ctx.drawImage(icon, cx - icon.width * k / 2, cy - icon.height * k / 2,
+                        icon.width * k, icon.height * k);
+                } else if (b.tool?.color) {
+                    ctx.fillStyle = 'rgba(255, 255, 0, 0.6)';
+                    const size = Math.min(b.w - 10, 30);
+                    ctx.fillRect(cx - size / 2, cy - 15, size, 30);
+                } else {
+                    ctx.fillStyle = '#e6e9ee';
+                    ctx.fillText(b.label, cx, cy);
+                }
+            }
+
+            texture.refresh();
+        }
+    }
+
     selectTool(id) {
         this.tool = id;
-        for (const b of this.toolButtons) {
-            b.rect.setFillStyle(b.id === id ? 0x007f8c : 0x2b3139);
-        }
-        this.info.setText(TOOLS.find(t => t.id === id).name);
+        this.drawUI();
+        this.info.setText(this.pick ? this.pick.title : TOOLS.find(t => t.id === id).name);
     }
 
     zoom(step) {
@@ -451,6 +552,11 @@ export class LevelEditor extends Phaser.Scene {
         const { x, y } = pointer;
 
         const b = this.buttons.find(i => x >= i.x && x < i.x + i.w && y >= i.y && y < i.y + i.h);
+        if (b?.onTap === 'fullscreen') {
+            // браузер разрешает полный экран только по отпусканию пальца
+            this.fsPointer = pointer.id;
+            return;
+        }
         if (b) {
             b.onTap();
             return;
@@ -466,28 +572,42 @@ export class LevelEditor extends Phaser.Scene {
         if (this.paintId !== null) return;
         this.paintId = pointer.id;
         this.strokeSaved = false;
+        this.pickAdd = null;
+        this.lastCell = '';
+        // копия для отмены: один раз на движение пальца, а не на каждый сдвиг
+        this.strokeBefore = this.pick || BLOCK_TOOLS[this.tool] ? null : JSON.stringify(this.level);
         this.paint(pointer);
     }
 
     onMove(pointer) {
         if (pointer.id === this.joy.id) {
             this.moveJoystick(pointer);
-        } else if (pointer.id === this.paintId && (this.tool === 'wall' || this.tool === 'erase')) {
-            // протягиванием пальца рисуются только стены и ластик
+        } else if (pointer.id === this.paintId &&
+            (this.pick || this.tool === 'wall' || this.tool === 'erase')) {
+            // протягиванием пальца рисуются только стены, ластик и выбор клеток
             if (pointer.y > TOP && pointer.y < this.scale.height - BOTTOM) this.paint(pointer);
         }
     }
 
     onUp(pointer) {
+        if (this.fsPointer !== null && pointer.id === this.fsPointer) {
+            this.fsPointer = null;
+            this.scale.toggleFullscreen();
+        }
         if (pointer.id === this.joy.id) {
             this.joy.id = null;
             this.joy.dx = 0;
             this.joy.dy = 0;
             this.joy.knob.setPosition(this.joy.cx, this.joy.cy);
         }
-        if (pointer.id === this.paintId) {
+        if (this.paintId !== null && pointer.id === this.paintId) {
             this.paintId = null;
             if (this.strokeSaved) this.sync();
+
+            // окно открываем по отпусканию пальца
+            const tap = this.tapCell;
+            this.tapCell = null;
+            if (tap) this.openBlock(tap.kind, tap.x, tap.y);
         }
     }
 
@@ -497,12 +617,26 @@ export class LevelEditor extends Phaser.Scene {
         const y = Math.floor(point.y / TILE);
         if (this.level.map[y]?.[x] === undefined) return;
 
-        this.info.setText(TOOLS.find(t => t.id === this.tool).name + '  x: ' + x + '  y: ' + y);
+        // палец всё ещё на той же клетке: делать нечего
+        const cell = x + ',' + y;
+        if (cell === this.lastCell) return;
+        this.lastCell = cell;
+
+        const title = this.pick ? this.pick.title : TOOLS.find(t => t.id === this.tool).name;
+        this.info.setText(title + '  x: ' + x + '  y: ' + y);
+
+        if (this.pick) {
+            this.togglePick(x, y);
+            return;
+        }
+        if (BLOCK_TOOLS[this.tool]) {
+            this.tapCell = { kind: BLOCK_TOOLS[this.tool], x, y };
+            return;
+        }
 
         // Одно движение пальца = один шаг отмены
-        const before = this.level;
         if (this.applyTool(x, y) && !this.strokeSaved) {
-            this.history.push(before);
+            this.history.push(this.strokeBefore);
             if (this.history.length > 50) this.history.shift();
             this.strokeSaved = true;
         }
@@ -525,7 +659,7 @@ export class LevelEditor extends Phaser.Scene {
 
     update(time, delta) {
         const cam = this.mainCam;
-        const step = 500 * (delta / 1000) / cam.zoom;
+        const step = 700 * (delta / 1000) / cam.zoom;
 
         const w = this.level.map[0].length * TILE;
         const h = this.level.map.length * TILE;
@@ -534,6 +668,320 @@ export class LevelEditor extends Phaser.Scene {
         const cx = Phaser.Math.Clamp(cam.scrollX + cam.width / 2 + this.joy.dx * step, 0, w);
         const cy = Phaser.Math.Clamp(cam.scrollY + cam.height / 2 + this.joy.dy * step, 0, h);
         cam.setScroll(cx - cam.width / 2, cy - cam.height / 2);
+        this.cull(cx, cy);
+
+        if (time - this.fpsAt > 500) {
+            this.fpsAt = time;
+            this.fps.setText('FPS ' + Math.round(this.game.loop.actualFps));
+        }
+    }
+
+    // Рисуем только то, что попадает в экран
+    cull(cx, cy) {
+        const cam = this.mainCam;
+        const key = [Math.round(cx), Math.round(cy), cam.zoom, cam.width, cam.height].join();
+        if (key === this.viewKey) return; // камера и карта не менялись
+        this.viewKey = key;
+
+        const halfW = cam.width / 2 / cam.zoom + TILE * 2;
+        const halfH = cam.height / 2 / cam.zoom + TILE * 2;
+
+        for (const layer of [this.cellLayer, this.blockLayer, this.markLayer]) {
+            for (const obj of layer.list) {
+                obj.visible = Math.abs(obj.x - cx) < halfW && Math.abs(obj.y - cy) < halfH;
+            }
+        }
+    }
+
+    //--Триггеры и рычаги--
+    // [{x, y}] -> { x, y } в формате уровня: число или массив
+    packCells(cells) {
+        const xs = cells.map(c => c.x);
+        const ys = cells.map(c => c.y);
+        const pack = (list) => list.every(v => v === list[0]) ? list[0] : list;
+
+        if (cells.length === 1) return { x: xs[0], y: ys[0] };
+
+        // хотя бы одна из координат должна остаться массивом
+        const x = pack(xs);
+        return { x, y: Array.isArray(x) ? pack(ys) : ys };
+    }
+
+    // Убирает клетку у триггеров/рычагов. Блок без клеток удаляется
+    removeBlockCell(x, y, kinds = ['triggers', 'levers']) {
+        let removed = false;
+
+        for (const kind of kinds) {
+            this.level[kind] = this.level[kind].flatMap(block => {
+                const cells = this.cellsOf(block);
+                const rest = cells.filter(c => c.x !== x || c.y !== y);
+                if (rest.length === cells.length) return [block];
+
+                removed = true;
+                return rest.length ? [{ ...block, ...this.packCells(rest) }] : [];
+            });
+        }
+
+        return removed;
+    }
+
+    openBlock(kind, x, y) {
+        const at = (k) => this.level[k].find(
+            b => this.cellsOf(b).some(c => c.x === x && c.y === y)
+        );
+        // тап по уже стоящему блоку открывает его, даже если выбран другой инструмент
+        const other = kind === 'triggers' ? 'levers' : 'triggers';
+        if (!at(kind) && at(other)) kind = other;
+
+        const block = at(kind);
+
+        this.openEditor({
+            title: kind === 'triggers' ? 'Триггер' : 'Рычаг',
+            cells: block ? this.cellsOf(block) : [{ x, y }],
+            script: block?.func,
+            onSave: (cells, func) => this.saveBlock(kind, block, cells, func),
+            onCancel: () => this.closeOverlay(),
+            onDelete: block && (() => this.saveBlock(kind, block, [], {}))
+        });
+    }
+
+    // Пустой список клеток удаляет блок
+    saveBlock(kind, block, cells, func) {
+        this.pushHistory();
+        const L = this.level;
+
+        const at = L[kind].indexOf(block);
+        if (at >= 0) L[kind].splice(at, 1);
+
+        if (kind === 'levers') {
+            // рычаг твёрдый: игрок не может стоять внутри
+            cells = cells.filter(c => c.x !== L.player.x || c.y !== L.player.y);
+        }
+
+        for (const { x, y } of cells) {
+            this.removeBlockCell(x, y);
+            L.map[y][x] = 0;
+            if (kind === 'levers') {
+                L.enemies = L.enemies.filter(e => e.x !== x || e.y !== y);
+            }
+        }
+
+        if (cells.length) {
+            const item = { ...this.packCells(cells), func };
+            L[kind].splice(at >= 0 ? at : L[kind].length, 0, item);
+        }
+
+        this.closeOverlay();
+        cells.forEach(c => this.drawCell(c.x, c.y));
+        this.drawBlocks();
+        this.sync();
+    }
+
+    //--Выбор клеток на карте--
+    startPick(title, cells, done) {
+        this.closeOverlay();
+        this.pick = { title, cells: cells.map(c => ({ ...c })), done };
+        this.buildUI();
+        this.drawMarks();
+    }
+
+    togglePick(x, y) {
+        const cells = this.pick.cells;
+        const i = cells.findIndex(c => c.x === x && c.y === y);
+
+        // первое касание решает: этим движением добавляем или убираем
+        if (this.pickAdd === null) this.pickAdd = i < 0;
+
+        if (this.pickAdd && i < 0) cells.push({ x, y });
+        else if (!this.pickAdd && i >= 0) cells.splice(i, 1);
+
+        this.drawMarks();
+    }
+
+    endPick(ok) {
+        const { cells, done } = this.pick;
+        this.pick = null;
+        this.paintId = null;
+        this.buildUI();
+        this.drawMarks();
+        done(ok ? cells : null);
+    }
+
+    //--Редактор скрипта--
+    // func/script из уровня -> список действий
+    toActions(script = {}) {
+        const actions = [];
+
+        for (const kind of ['clear', 'make', 'spawn']) {
+            for (const data of [].concat(script[kind] || [])) {
+                const action = { kind, cells: this.cellsOf(data) };
+                if (kind === 'make') {
+                    action.type = data.type || 'wall';
+                    action.func = data.func;
+                }
+                if (kind === 'spawn') {
+                    action.type = data.type;
+                    action.script = data.script;
+                }
+                actions.push(action);
+            }
+        }
+
+        return actions;
+    }
+
+    // ...и обратно. Действия без клеток отбрасываются
+    fromActions(actions, pass) {
+        const script = {};
+
+        for (const kind of ['clear', 'make', 'spawn']) {
+            const list = actions
+                .filter(a => a.kind === kind && a.cells.length)
+                .map(a => {
+                    const cells = this.packCells(a.cells);
+                    if (kind === 'clear') return cells;
+
+                    const item = { type: a.type, ...cells };
+                    if ((a.type === 'trigger' || a.type === 'lever') && a.func) item.func = a.func;
+                    if (kind === 'spawn' && a.script) item.script = a.script;
+                    return item;
+                });
+
+            if (list.length) script[kind] = list.length === 1 ? list[0] : list;
+        }
+
+        if (pass) script.Lvlpass = true;
+        return script;
+    }
+
+    // cells не передаётся для вложенного скрипта (у него нет своих клеток)
+    openEditor({ title, cells, script, onSave, onCancel, onDelete }) {
+        const draft = {
+            cells: cells && cells.map(c => ({ ...c })),
+            actions: this.toActions(script),
+            pass: !!script?.Lvlpass
+        };
+
+        const render = (scroll = 0) => {
+            const box = this.openOverlay();
+            const redo = () => render(box.scrollTop);
+
+            const heading = document.createElement('b');
+            heading.textContent = title;
+            box.appendChild(heading);
+
+            // Строка с клетками и кнопкой выбора на карте
+            const cellsRow = (parent, label, target) => {
+                const top = box.scrollTop;
+                const row = this.htmlRow(parent);
+                const text = target.cells.map(c => c.x + ',' + c.y).join('  ') || 'не выбраны';
+                row.append(label + ': ' + text);
+                this.htmlButton(row, 'Выбрать на карте', () => {
+                    const scrollTop = box.scrollTop || top;
+                    this.startPick(label, target.cells, (picked) => {
+                        if (picked) target.cells = picked;
+                        render(scrollTop);
+                    });
+                });
+            };
+
+            if (draft.cells) cellsRow(box, 'Клетки блока', draft);
+
+            draft.actions.forEach((action, i) => {
+                const card = document.createElement('div');
+                card.style.cssText =
+                    'border:1px solid #3a424c;border-radius:8px;padding:8px;' +
+                    'display:flex;flex-direction:column;gap:8px;flex-shrink:0;';
+                box.appendChild(card);
+
+                const head = this.htmlRow(card);
+                head.append(ACTION_NAMES[action.kind]);
+                this.htmlButton(head, '✕', () => {
+                    draft.actions.splice(i, 1);
+                    redo();
+                });
+
+                if (action.kind !== 'clear') {
+                    const options = action.kind === 'make'
+                        ? MAKE_TYPES
+                        : Object.fromEntries(Object.keys(ENEMY_STATS).map(
+                            id => [id, TOOLS.find(t => t.id === id)?.name || id]
+                        ));
+                    this.htmlSelect(card, options, action.type, (value) => {
+                        action.type = value;
+                        redo();
+                    });
+                }
+
+                cellsRow(card, 'Клетки', action);
+
+                // Вложенные скрипты: у нового блока или у заспавненного врага
+                const field = action.kind === 'spawn' ? 'script'
+                    : (action.type === 'trigger' || action.type === 'lever') ? 'func'
+                    : null;
+
+                if (field) {
+                    const label = action.kind === 'spawn' ? 'Скрипт после смерти' : 'Скрипт этого блока';
+                    this.htmlButton(this.htmlRow(card), label + (action[field] ? ' ✓' : ''), () => {
+                        const back = box.scrollTop;
+                        this.openEditor({
+                            title: title + ' → ' + label,
+                            script: action[field],
+                            onSave: (_, result) => {
+                                action[field] = Object.keys(result).length ? result : undefined;
+                                render(back);
+                            },
+                            onCancel: () => render(back)
+                        });
+                    });
+                }
+            });
+
+            const add = this.htmlRow(box);
+            const addAction = (label, action) => this.htmlButton(add, label, () => {
+                draft.actions.push(action);
+                redo();
+            });
+            addAction('+ Убрать', { kind: 'clear', cells: [] });
+            addAction('+ Поставить', { kind: 'make', type: 'wall', cells: [] });
+            addAction('+ Спавн', { kind: 'spawn', type: 'skeleton', cells: [] });
+
+            const passRow = document.createElement('label');
+            const check = document.createElement('input');
+            check.type = 'checkbox';
+            check.checked = draft.pass;
+            check.style.cssText = 'width:22px;height:22px;vertical-align:middle;margin-right:8px;';
+            check.addEventListener('change', () => { draft.pass = check.checked; });
+            passRow.append(check, 'Пройти уровень');
+            box.appendChild(passRow);
+
+            const footer = this.htmlRow(box);
+            this.htmlButton(footer, 'Сохранить', () =>
+                onSave(draft.cells, this.fromActions(draft.actions, draft.pass))
+            );
+            this.htmlButton(footer, 'Отмена', onCancel);
+            if (onDelete) this.htmlButton(footer, 'Удалить блок', onDelete);
+
+            box.scrollTop = scroll;
+        };
+
+        render();
+    }
+
+    htmlSelect(parent, options, value, onChange) {
+        const select = document.createElement('select');
+        select.style.cssText =
+            'min-height:44px;border-radius:8px;background:#2b3139;color:#e6e9ee;font-size:16px;';
+        for (const [id, name] of Object.entries(options)) {
+            const option = document.createElement('option');
+            option.value = id;
+            option.textContent = name;
+            select.appendChild(option);
+        }
+        select.value = value;
+        select.addEventListener('change', () => onChange(select.value));
+        parent.appendChild(select);
+        return select;
     }
 
     //--Окна (обычный HTML: так на телефоне работают копирование и вставка)--
@@ -553,7 +1001,8 @@ export class LevelEditor extends Phaser.Scene {
             box.addEventListener(type, e => e.stopPropagation());
         }
 
-        document.body.appendChild(box);
+        // в полном экране видно только то, что внутри полноэкранного элемента
+        (document.fullscreenElement || document.body).appendChild(box);
         this.overlay = box;
         return box;
     }
@@ -584,11 +1033,9 @@ export class LevelEditor extends Phaser.Scene {
     htmlTextarea(parent, value) {
         const area = document.createElement('textarea');
         area.value = value;
-        area.wrap = 'off';
         area.style.cssText =
             'flex:1;min-height:120px;background:#14171b;color:#e6e9ee;' +
-            'border:1px solid #2b3139;border-radius:8px;font:12px monospace;' +
-            'white-space:pre;overflow:auto;';
+            'border:1px solid #2b3139;border-radius:8px;font:12px monospace;';
         parent.appendChild(area);
         return area;
     }

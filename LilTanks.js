@@ -75,7 +75,7 @@ export class MainMenu extends Phaser.Scene {
     }
 
     create() {
-        this.scene.start('FMScene');
+        //this.scene.start('FMScene');
 
         const begin = this.sound.add("begin", { volume: 0.5 });
 
