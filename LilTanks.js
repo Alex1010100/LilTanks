@@ -234,10 +234,7 @@ export class FMScene extends Phaser.Scene {
         // true = показать хитбоксы (зелёный = основной, красный = hitbox2 у танкера)
         this.debugHitboxes = false;
 
-        // true = подписать на каждой клетке её координаты x,y
-        this.debugMap = true;
-
-        // Сколько мс враг помнит точную позицию игрока после потери из виду
+[]        // Сколько мс враг помнит точную позицию игрока после потери из виду
         this.enemyMemory = 7000;
 
         // Переиспользуемая геометрия для проверок лучей (без аллокаций в цикле)
@@ -264,7 +261,7 @@ export class FMScene extends Phaser.Scene {
         this.player.setDepth(2);
         this.player.name = "p";
         this.player.setScale(0.8);
-        this.player.hp = 999;
+        this.player.hp = 12;
 
         this.player.dot = this.add.circle(
             this.player.x,
@@ -917,16 +914,6 @@ export class FMScene extends Phaser.Scene {
         );
     }
 
-    // Уровни лежат в levels.json: { "levels": [ { player, map, enemies, triggers, levers } ] }
-    //   player: {x, y}; map: только 0 (пусто) и 1 (стена)
-    //   enemies: {type, x, y, script?}; triggers и levers: {x, y, func}
-    //   x и y: число или массив клеток (с нуля)
-    //   func и script:
-    //     clear: {x, y}                убрать стену, рычаг или триггер
-    //     make:  {type, x, y, func}    type: "wall", "trigger", "lever", "exit"
-    //     spawn: {type, x, y, script}
-    //     Lvlpass: true                уровень пройден
-    //   script выполняется, когда убиты все враги из своей записи
     setupLevel() {
         this.tileSize = 50;
         this.startX = 0;
@@ -957,15 +944,12 @@ export class FMScene extends Phaser.Scene {
         this.buildWalls();
         this.createTriggers(level.triggers);
         this.spawnEnemies(level.enemies);
-        if (this.debugMap) this.createMapDebug();
 
         // Player and enemy collisions
         this.physics.add.collider(this.player, this.walls);
         this.physics.add.collider(this.walls, this.wallBoxes);
     }
 
-    // Пересобирает все стены по this.map. Группа this.walls остаётся той же,
-    // поэтому коллайдеры, созданные раньше, продолжают работать.
     buildWalls() {
         this.walls.clear(true, true);
         this.wallImages.forEach(img => img.destroy());
@@ -1083,27 +1067,6 @@ export class FMScene extends Phaser.Scene {
         }
     }
 
-    // Подписи "x,y": те же числа, что пишутся в триггерах (map[y][x])
-    createMapDebug() {
-        for (let y = 0; y < this.map.length; y++) {
-            for (let x = 0; x < this.map[y].length; x++) {
-                const label = this.add.text(
-                    this.startX + (x + 0.5) * this.tileSize,
-                    this.startY + (y + 0.5) * this.tileSize,
-                    x + "," + y,
-                    {
-                        fontSize: "16px",
-                        color: "#ffffff",
-                    }
-                ).setOrigin(0.5).setDepth(4); // поверх стен и врагов
-
-                if (this.uiCam) this.uiCam.ignore(label);
-            }
-        }
-    }
-
-    //--Triggers--
-    // Пары клеток из x/y. Если массив только один, второе число повторяется
     getCells(data) {
         const xs = [].concat(data.x);
         const ys = [].concat(data.y);
@@ -1181,7 +1144,6 @@ export class FMScene extends Phaser.Scene {
         });
     }
 
-    // Пересобрать стены и сбросить старые маршруты врагов
     refreshMap() {
         this.buildWalls();
 
@@ -1192,7 +1154,6 @@ export class FMScene extends Phaser.Scene {
         });
     }
 
-    //--Scripts (триггеры, рычаги, смерть врагов)--
     runScript(script = {}) {
         if (this.levelDone) return;
 
@@ -1239,7 +1200,6 @@ export class FMScene extends Phaser.Scene {
         if (script.Lvlpass) this.passLevel();
     }
 
-    // list: { type, x, y, script } или массив таких объектов
     spawnEnemies(list, withEffect = false) {
         for (const data of [].concat(list)) {
             if (!this.enemyStats[data.type]) {

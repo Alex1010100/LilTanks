@@ -17,10 +17,17 @@ const TOOLS = [
     { id: 'turret',   tex: 'enemy_turret',   scale: ENEMY_STATS.turret.scale,   name: 'Турель' }
 ];
 
-// JSON для levels.json: короткие куски в одну строку, чтобы было удобно читать
+function isFlatRow(value) {
+    return Array.isArray(value) && value.every(v => v === null || ['number', 'boolean', 'string'].includes(typeof v));
+}
+
+// JSON для levels.json: строки карты остаются целыми строками, остальное форматируется компактно
 function toFileText(value, pad = '') {
+    if (value === null || typeof value !== 'object') return JSON.stringify(value);
+    if (isFlatRow(value)) return JSON.stringify(value);
+
     const line = JSON.stringify(value);
-    if (line.length <= 90 || typeof value !== 'object' || value === null) return line;
+    if (line.length <= 90) return line;
 
     const inner = pad + '  ';
     const isArray = Array.isArray(value);
@@ -386,7 +393,8 @@ export class LevelEditor extends Phaser.Scene {
             ['+', () => this.zoom(0.1), 0.6],
             ['Меню', () => this.openMenu(), 1.1],
             ['Экспорт', () => this.openExport(), 1.3],
-            ['Играть', () => this.play(), 1.2]
+            ['Играть', () => this.play(), 1.2],
+            ['полноэкран', () => this.scale.startFullscreen(), 1.5]
         ];
         const total = actions.reduce((sum, a) => sum + a[2], 0);
         const unit = Math.min(70, W / total);
@@ -492,7 +500,7 @@ export class LevelEditor extends Phaser.Scene {
         this.info.setText(TOOLS.find(t => t.id === this.tool).name + '  x: ' + x + '  y: ' + y);
 
         // Одно движение пальца = один шаг отмены
-        const before = JSON.stringify(this.level);
+        const before = this.level;
         if (this.applyTool(x, y) && !this.strokeSaved) {
             this.history.push(before);
             if (this.history.length > 50) this.history.shift();
@@ -517,7 +525,7 @@ export class LevelEditor extends Phaser.Scene {
 
     update(time, delta) {
         const cam = this.mainCam;
-        const step = 700 * (delta / 1000) / cam.zoom;
+        const step = 500 * (delta / 1000) / cam.zoom;
 
         const w = this.level.map[0].length * TILE;
         const h = this.level.map.length * TILE;
@@ -576,9 +584,11 @@ export class LevelEditor extends Phaser.Scene {
     htmlTextarea(parent, value) {
         const area = document.createElement('textarea');
         area.value = value;
+        area.wrap = 'off';
         area.style.cssText =
             'flex:1;min-height:120px;background:#14171b;color:#e6e9ee;' +
-            'border:1px solid #2b3139;border-radius:8px;font:12px monospace;';
+            'border:1px solid #2b3139;border-radius:8px;font:12px monospace;' +
+            'white-space:pre;overflow:auto;';
         parent.appendChild(area);
         return area;
     }
