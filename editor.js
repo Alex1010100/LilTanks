@@ -23,10 +23,17 @@ const BLOCK_TOOLS = { trigger: 'triggers', lever: 'levers' };
 const ACTION_NAMES = { clear: 'Убрать блоки', make: 'Поставить блоки', spawn: 'Заспавнить врагов' };
 const MAKE_TYPES = { wall: 'Стена', trigger: 'Триггер', lever: 'Рычаг', exit: 'Выход' };
 
-// JSON для levels.json: короткие куски в одну строку, чтобы было удобно читать
+function isFlatRow(value) {
+    return Array.isArray(value) && value.every(v => v === null || ['number', 'boolean', 'string'].includes(typeof v));
+}
+
+// JSON для levels.json: строки карты остаются целыми строками, остальное форматируется компактно
 function toFileText(value, pad = '') {
+    if (value === null || typeof value !== 'object') return JSON.stringify(value);
+    if (isFlatRow(value)) return JSON.stringify(value);
+
     const line = JSON.stringify(value);
-    if (line.length <= 90 || typeof value !== 'object' || value === null) return line;
+    if (line.length <= 90) return line;
 
     const inner = pad + '  ';
     const isArray = Array.isArray(value);
@@ -1033,9 +1040,11 @@ export class LevelEditor extends Phaser.Scene {
     htmlTextarea(parent, value) {
         const area = document.createElement('textarea');
         area.value = value;
+        area.wrap = 'off';
         area.style.cssText =
             'flex:1;min-height:120px;background:#14171b;color:#e6e9ee;' +
-            'border:1px solid #2b3139;border-radius:8px;font:12px monospace;';
+            'border:1px solid #2b3139;border-radius:8px;font:12px monospace;' +
+            'white-space:pre;overflow:auto;';
         parent.appendChild(area);
         return area;
     }

@@ -13,7 +13,7 @@ export const ENEMY_STATS = {
     splitter: {
         hp: 3,
         speed: 100,
-        detectRange: 800,
+        detectRange: 600,
         keepDistance: 200,
         fireRate: 1500,
         damage: 1,
@@ -27,7 +27,7 @@ export const ENEMY_STATS = {
     shooter: {
         hp: 3,
         speed: 150,
-        detectRange: 800,
+        detectRange: 600,
         keepDistance: 250,
         fireRate: 1000,
         damage: 2,
@@ -42,8 +42,8 @@ export const ENEMY_STATS = {
         detectRange: 800,
         keepDistance: 0,
         fireRate: 1100,
-        damage: 2,
-        bulletSpeed: 300,
+        damage: 3,
+        bulletSpeed: 500,
         bulletSize: 40,
         scale: 1.3,
         keepReload: true, // урон не сбивает перезарядку и выстрел
@@ -51,9 +51,9 @@ export const ENEMY_STATS = {
         hitSize: 84   // hitbox2: снаряды игрока
     },
     turret: {
-        hp: 10,
+        hp: 8,
         speed: 0,
-        detectRange: 800,
+        detectRange: 500,
         keepDistance: 0,
         fireRate: 800,
         damage: 1,
@@ -75,7 +75,7 @@ export class MainMenu extends Phaser.Scene {
     }
 
     create() {
-        //this.scene.start('FMScene');
+        this.scene.start('FMScene');
 
         const begin = this.sound.add("begin", { volume: 0.5 });
 
@@ -176,7 +176,7 @@ export class FMScene extends Phaser.Scene {
 
     init(data) {
         // Номер уровня передаётся через scene.restart({ level })
-        this.level = data.level || 1;
+        this.level = data.level || 2;
     }
 
     preload() {
@@ -203,7 +203,6 @@ export class FMScene extends Phaser.Scene {
     }
 
     create() {
-        
         this.canMove = true;
         this.nameIndex = 0;
         this.pCanTakeDmg = true;
@@ -219,7 +218,7 @@ export class FMScene extends Phaser.Scene {
         this.hitsfx = this.sound.add("hit", { loop: false, volume: 0.5 });
 
         this.song1 = this.sound.add("song1",{loop: true, volume: 0.2});
-       // this.song1.play();
+        this.song1.play();
 
         this.cameraZoom = 0.6;
         this.chosenItem = "bow";
@@ -234,8 +233,8 @@ export class FMScene extends Phaser.Scene {
         // true = показать хитбоксы (зелёный = основной, красный = hitbox2 у танкера)
         this.debugHitboxes = false;
 
-[]        // Сколько мс враг помнит точную позицию игрока после потери из виду
-        this.enemyMemory = 7000;
+       // Сколько мс враг помнит точную позицию игрока после потери из виду
+        this.enemyMemory = 1000;
 
         // Переиспользуемая геометрия для проверок лучей (без аллокаций в цикле)
         this._ray = new Phaser.Geom.Line();
@@ -611,9 +610,25 @@ export class FMScene extends Phaser.Scene {
         this.fs.on("pointerup", () => {
             this.scale.startFullscreen();
         });
+        
+        this.rs = this.add.rectangle(
+            20,
+            20,
+            50,
+            50,
+            0xffffff,
+            0.5
+        )
+        .setScrollFactor(0)
+        .setInteractive();
+        
+        this.rs.on("pointerup", () => {
+            this.pdeath();
+        });
 
         this.inGameUI = this.add.container(0, 0);
         this.inGameUI.add(this.fs);
+        this.inGameUI.add(this.rs);
 
         this.mainCam.ignore(this.inGameUI);
 
@@ -1252,6 +1267,7 @@ export class FMScene extends Phaser.Scene {
         this.mainCam.ignore(txt);
 
         this.time.delayedCall(2000, () => {
+        	this.song1.destroy();
             this.scene.restart({ level: last ? 1 : this.level + 1 });
         });
     }
@@ -1934,6 +1950,7 @@ export class FMScene extends Phaser.Scene {
         ).setInteractive();
 
         restartBtn.on("pointerdown", () => {
+            this.song1.destroy();
             this.scene.restart({ level: this.level });
         });
 
